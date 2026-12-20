@@ -86,11 +86,13 @@ resource "azurerm_mssql_virtual_network_rule" "aca" {
   subnet_id = azurerm_subnet.workloads.id
 }
 resource "azurerm_container_app_environment" "jobs" {
-  name                           = "cae-migration"
-  location                       = var.workload_region
-  resource_group_name            = local.rg
-  infrastructure_subnet_id       = azurerm_subnet.workloads.id
-  internal_load_balancer_enabled = true
+  # Preserve the infrastructure group Azure assigned on the first deployment.
+  infrastructure_resource_group_name = "ME_cae-migration_${local.rg}_${var.workload_region}"
+  name                               = "cae-migration"
+  location                           = var.workload_region
+  resource_group_name                = local.rg
+  infrastructure_subnet_id           = azurerm_subnet.workloads.id
+  internal_load_balancer_enabled     = true
   workload_profile {
     name                  = "Consumption"
     workload_profile_type = "Consumption"

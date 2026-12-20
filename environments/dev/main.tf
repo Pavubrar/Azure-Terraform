@@ -11,7 +11,7 @@ locals {
 # SQL Basic includes its own data and backup storage.
 resource "azurerm_mssql_server" "lab" {
   count               = var.enable_database ? 1 : 0
-  name                = "sql-migrate-${local.suffix}"
+  name                = "sql-migrate-ce-${local.suffix}"
   resource_group_name = local.rg
   location            = var.workload_region
   version             = "12.0"
