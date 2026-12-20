@@ -22,6 +22,7 @@ locals {
   image = "${azurerm_container_registry.lab.login_server}/bookshelf-api@${var.image_digest}"
 }
 resource "azurerm_container_app" "api" {
+  workload_profile_name        = "Consumption"
   count                        = var.enable_container_api ? 1 : 0
   name                         = "api-migration"
   resource_group_name          = local.rg
@@ -120,6 +121,7 @@ resource "azurerm_container_app" "api" {
   }
 }
 resource "azurerm_container_app_job" "migration" {
+  workload_profile_name        = "Consumption"
   count                        = var.enable_container_job ? 1 : 0
   name                         = "job-migration"
   resource_group_name          = local.rg
