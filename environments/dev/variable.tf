@@ -1,50 +1,53 @@
-variable "resource_group_name" {
-  type = string
+variable "enable_vm" {
+  type    = bool
+  default = false
 }
 
-variable "location" {
-  type = string
+variable "enable_app_service" {
+  type    = bool
+  default = false
 }
 
-variable "environment" {
-  type = string
+variable "enable_database" {
+  type    = bool
+  default = false
 }
 
-variable "owner" {
-  type = string
-}
-variable "service_plan_id" {
-  type = string
+variable "enable_container_job" {
+  type    = bool
+  default = false
 }
 
-variable "service_plan_name" {
-  type = string
-}
-variable "tenant_id" {
-  type = string
+variable "enable_data_storage" {
+  type    = bool
+  default = false
 }
 
-variable "sql_admin" {
-  type = string
+variable "sql_admin_name" {
+  type    = string
+  default = ""
 }
 
-variable "sql_password" {
-  type      = string
-  sensitive = true
-}
-variable "backend_app_name" {
-  type = string
+variable "sql_admin_object_id" {
+  type    = string
+  default = ""
 }
 
-variable "frontend_app_name" {
-  type = string
+variable "vm_public_key" {
+  validation {
+    condition     = !var.enable_vm || startswith(var.vm_public_key, "ssh-")
+    error_message = "Provide an SSH public key for the VM."
+  }
+  type    = string
+  default = ""
 }
-variable "sku_name" {
-  type = string
+
+variable "job_image" {
+  type    = string
+  default = ""
 }
-variable "storageAcc_name" {
-  type = string
-}
-variable "ssh_public_key_path" {
-  type = string
+
+variable "sql_allowed_ips" {
+  type    = list(string)
+  default = []
 }

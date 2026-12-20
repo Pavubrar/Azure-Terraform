@@ -1,276 +1,56 @@
-# trigger:
-#   - main
-
-# pool:
-#   vmImage: ubuntu-latest
-
-# variables:
-#   terraformVersion: "1.6.6"
-#   serviceConnection: "new-terraform-connection"
-#   environment: "dev"
-#   workingDirectory: "$(Build.SourcesDirectory)/environments/dev"
-
-# stages:
-
-# # =========================================
-# # PLAN STAGE
-# # =========================================
-# - stage: Plan
-#   displayName: Terraform Plan
-
-#   jobs:
-#   - job: TerraformPlan
-#     displayName: Run Terraform Plan
-
-#     steps:
-
-#     - checkout: self
-
-#     # Install Terraform
-#     - template: templates/terraform-install.yml
-
-#     # Terraform Plan
-#     - task: TerraformTaskV@4
-#       displayName: Terraform Init Validate Plan
-
-#       inputs:
-#         azureSubscription: $(serviceConnection)
-#         scriptType: bash
-#         scriptLocation: inlineScript
-#         workingDirectory: $(workingDirectory)
-#         addSpnToEnvironment: true
-#         inlineScript: |
-
-#           set -e
-
-#           echo "Environment: $(environment)"
-
-#           echo "Current Directory:"
-#           pwd
-
-#           echo "Terraform Files:"
-#           find . -name "*.tf"
-#           export ARM_USE_OIDC=true
-#           export ARM_CLIENT_ID=$servicePrincipalId
-#           export ARM_TENANT_ID=$tenantId
-#           export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
-#           echo "====backend files===="
-#           cat backend.tf
-
-#           echo "====azure login===="
-#           az account show
-#           echo "apn id = $servicePrincipleId"
-#           echo "tenant=$tenantId"
-#           echo "SUB=$(az account show --query id -o tsv)"
-#           rm -rf .terraform
-#           echo "Running Terraform Init"
-#           terraform init --reconfigure
-
-#           echo "Running Terraform Validate"
-#           terraform validate
-
-#           echo "Running Terraform Plan"
-#           terraform plan -out=tfplan
-
-#     # Publish tfplan artifact
-#     - publish: $(workingDirectory)/tfplan
-#       artifact: terraformPlan
-
-#     # Publish terraform configuration
-#     - publish: $(workingDirectory)
-#       artifact: terraformConfig
-
-# # =========================================
-# # APPLY STAGE
-# # =========================================
-# - stage: Apply
-#   displayName: Terraform Apply
-
-#   dependsOn: Plan
-#   condition: succeeded()
-
-#   jobs:
-
-#   - deployment: TerraformApply
-
-#     displayName: Apply Terraform Changes
-
-#     environment: terraform-dev-approval
-
-#     strategy:
-
-#       runOnce:
-
-#         deploy:
-
-#           steps:
-
-#           # Download artifacts
-#           - download: current
-#             artifact: terraformPlan
-
-#           - download: current
-#             artifact: terraformConfig
-
-#           # Install Terraform
-#           - template: templates/terraform-install.yml
-
-#           # Terraform Apply
-#           - task: AzureCLI@2
-#             displayName: Terraform Apply
-
-#             inputs:
-#               azureSubscription: $(serviceConnection)
-#               scriptType: bash
-#               scriptLocation: inlineScript
-#               # addSpnToEnvironment: true
-#               inlineScript: |
-
-#                 set -e
-
-#                 echo "Changing to Terraform Directory"
-
-#                 cd $(Pipeline.Workspace)/terraformConfig
-#                 # export ARM_USE_OIDC=true
-#                 # export ARM_CLIENT_ID=$servicePrincipalId
-#                 #  export ARM_TENANT_ID=$tenantId
-#                 # export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
-
-#                 echo "Running Terraform Init"
-
-#                 terraform init
-
-#                 echo "Applying Terraform Plan"
-
-#                 terraform apply -auto-approve $(Pipeline.Workspace)/terraformPlan/tfplan
-
-
-
-trigger:
-
-- main
-
-
+trigger: none
+pr: none
+parameters:
+- name: apply
+  displayName: Apply the saved plan after review
+  type: boolean
+  default: false
 
 pool:
-
   vmImage: ubuntu-latest
-
-
-
 variables:
-
-  terraformVersion: '1.6.6'
-  serviceConnection: 'Book-App-Connection'
-  backendResourceGroup: 'devops'
-  backendStorageAccount: 'tfstate1781994399'
-  backendContainer: 'tfstate'
-  backendKey: 'dev.terraform.tfstate'
-  workingDirectory: '$(Build.SourcesDirectory)/environments/dev'
+  terraformVersion: '1.15.6'
 stages:
-
-
-
-# =====================================================
-
-# PLAN
-
-# =====================================================
-
 - stage: Plan
-  displayName: Terraform Plan
   jobs:
-  - job: TerraformPlan
+  - job: Preview
     steps:
     - checkout: self
-    - template: templates/terraform-install.yml
-    - task: DownloadSecureFile@1
-      name: sshkey
-      displayName: Download SSH Public Key
-      inputs:
-        secureFile: 'azure_vm_key.pub'
-
-    - task: TerraformTaskV4@4
-      displayName: Terraform Init
-      inputs:
-        provider: 'azurerm'
-        command: 'init'
-        workingDirectory: $(workingDirectory)
-        backendServiceArm: $(serviceConnection)
-        backendAzureRmResourceGroupName: $(backendResourceGroup)
-        backendAzureRmStorageAccountName: $(backendStorageAccount)
-        backendAzureRmContainerName: $(backendContainer)
-        backendAzureRmKey: $(backendKey)
-        backendAzureRmUseEnvironmentVariablesForAuthentication: true
-        backendAzureRmUseEntraIdForAuthentication: true
-    - task: TerraformTaskV4@4
-      displayName: Terraform Validate
-      inputs:
-        provider: 'azurerm'
-        command: 'validate'
-        workingDirectory: $(workingDirectory)
-    - task: TerraformTaskV4@4
-      displayName: Terraform Plan
-      inputs:
-        provider: 'azurerm'
-        command: 'plan'
-        workingDirectory: $(workingDirectory)
-        environmentServiceNameAzureRM: $(serviceConnection)
-        commandOptions: >
-         -var="ssh_public_key_path=$(sshkey.secureFilePath)"    
-         -out=tfplan
-    - publish: $(workingDirectory)/tfplan
-      artifact: terraformPlan
-
-# =====================================================
-
-# APPLY
-
-# =====================================================
-
-- stage: Apply
-  displayName: Terraform Apply
-  dependsOn: Plan
-  condition: succeeded()
-  jobs:
-  - deployment: TerraformApply
-    displayName: Apply Terraform
-    environment: terraform-dev-approval
-    strategy:
-      runOnce:
-        deploy:
-          steps:
-          - checkout: self
-          - download: current
-            artifact: terraformPlan
-          - template: templates/terraform-install.yml
-          - task: DownloadSecureFile@1
-            name: sshkey
-            displayName: Download SSH Public Key
-            inputs:
-              secureFile: 'azure_vm_key.pub'
-          - task: TerraformTaskV4@4
-            displayName: Terraform Init
-            inputs:
-              provider: 'azurerm'
-              command: 'init'
-              workingDirectory: $(workingDirectory)
-              backendServiceArm: $(serviceConnection)
-              backendAzureRmResourceGroupName: $(backendResourceGroup)
-              backendAzureRmStorageAccountName: $(backendStorageAccount)
-              backendAzureRmContainerName: $(backendContainer)
-              backendAzureRmKey: $(backendKey)
-              backendAzureRmUseEnvironmentVariablesForAuthentication: true
-              backendAzureRmUseEntraIdForAuthentication: true
-          - task: TerraformTaskV4@4
-            displayName: Terraform Apply
-            inputs:
-              provider: 'azurerm'
-              command: 'apply'
-              workingDirectory: $(workingDirectory)
-              environmentServiceNameAzureRM: $(serviceConnection)
-              commandOptions: >
-                -var="ssh_public_key_path=$(sshkey.secureFilePath)"
-                -auto-approve
-            
-
+    - template: migration-terraform.yml
+      parameters:
+        action: plan
+    - ${{ if parameters.apply }}:
+      - publish: $(Agent.TempDirectory)/tfplan
+        artifact: terraformPlan
+- ${{ if parameters.apply }}:
+  - stage: Review
+    dependsOn: Plan
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+    - job: Confirm
+      pool: server
+      timeoutInMinutes: 65
+      steps:
+      - task: ManualValidation@1
+        timeoutInMinutes: 60
+        inputs:
+          notifyUsers: ''
+          instructions: Review resource names, costs and every proposed deletion in Plan before resuming.
+          onTimeout: reject
+  - stage: Apply
+    lockBehavior: sequential
+    dependsOn: Review
+    condition: and(eq(dependencies.Review.result, 'Succeeded'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+    - deployment: ApplySavedPlan
+      environment: terraform-dev-approval
+      strategy:
+        runOnce:
+          deploy:
+            steps:
+            - checkout: self
+            - download: current
+              artifact: terraformPlan
+            - template: migration-terraform.yml
+              parameters:
+                action: apply

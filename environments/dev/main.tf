@@ -1,163 +1,77 @@
-
-# module "resource_group" {
-#   source = "../../modules/resource_group"
-
-#   name     = var.resource_group_name
-#   location = var.location
-
-#   tags = {
-#     environment = var.environment
-#     owner       = var.owner
-#   }
-# }
-
-module "app_service" {
-  source = "../../modules/app_service"
-
-  app_name                = var.backend_app_name
-  service_plan_name       = var.service_plan_name
-  location                = var.location
-  resource_group_name     = var.resource_group_name
-  sku_name                = var.sku_name
-  service_plan_id         = var.service_plan_id
-  enable_vnet_integration = true
-  app_subnet_id           = module.network.app_subnet_id
-
+# Bootstrap owns the groups. The deployment identity only needs access inside the lab.
+data "azurerm_resource_group" "lab" {
+  name = "rg-migration-dev"
 }
-
-module "frontend" {
-  source = "../../modules/app_service"
-
-  app_name                = var.frontend_app_name
-  service_plan_name       = var.service_plan_name
-  location                = var.location
-  resource_group_name     = var.resource_group_name
-  sku_name                = var.sku_name
-  service_plan_id         = var.service_plan_id
-  enable_vnet_integration = false
-
+locals {
+  rg     = data.azurerm_resource_group.lab.name
+  region = data.azurerm_resource_group.lab.location
+  suffix = substr(md5(data.azurerm_resource_group.lab.id), 0, 10)
 }
-module "storage" {
-  source = "../../modules/storage"
-
-  name                = var.storageAcc_name
-  resource_group_name = var.resource_group_name
-  location            = var.location
-}
-
-# module "key_vault" {
-#   source = "../../modules/key_vault"
-
-#   name                = "kv-prod"
-#   resource_group_name = "rg-prod"
-#   location            = "Canada Central"
-#   tenant_id           = var.tenant_id
-# }
-
-module "database" {
-  source = "../../modules/database"
-
-  server_name         = "bookshelf"
-  resource_group_name = "BookApp"
-  database_name       = "free-sql-db-3528898"
-  location            = "Canada Central"
-
-  aad_admin_username  = "admin@MngEnvMCAP517100.onmicrosoft.com"
-  aad_admin_object_id = "d10c1b64-74e2-4205-b3af-6d24d28ca6c8"
-}
-
-
-module "network" {
-  source = "../../modules/network"
-
-  vnet_name           = "dev-vnet"
-  resource_group_name = "DevOps"
-  location            = "Canada Central"
-
-  tags = {
-    environment = "dev"
-    managed_by  = "terraform"
+# SQL Basic includes its own data and backup storage.
+resource "azurerm_mssql_server" "lab" {
+  count               = var.enable_database ? 1 : 0
+  name                = "sql-migrate-${local.suffix}"
+  resource_group_name = local.rg
+  location            = local.region
+  version             = "12.0"
+  minimum_tls_version = "1.2"
+  azuread_administrator {
+    login_username              = var.sql_admin_name
+    object_id                   = var.sql_admin_object_id
+    azuread_authentication_only = true
   }
 }
-#-----Private endpoint for SQL---#
-module "sql_private_endpoint" {
-  source = "../../modules/network/private-endpoint"
-
-  name                = "sql-pep"
-  location            = "Canada Central"
-  resource_group_name = "DevOps"
-
-  subnet_id = module.network.private_endpoint_subnet_id
-  vnet_id   = module.network.vnet_id
-  mgmt_vnet_id = module.network.mgmt_vnet_id
-  private_connection_resource_id = module.database.sql_server_id
-
-  subresource_names = ["sqlServer"]
-
-  private_dns_zone_name = "privatelink.database.windows.net"
-
-  tags = {
-    environment = "dev"
+resource "azurerm_mssql_database" "lab" {
+  count                = var.enable_database ? 1 : 0
+  name                 = "BookApp"
+  server_id            = azurerm_mssql_server.lab[0].id
+  sku_name             = "Basic"
+  storage_account_type = "Local"
+}
+# Optional private blobs for migration files or exports. No automatic SQL export.
+resource "azurerm_storage_account" "data" {
+  count                           = var.enable_data_storage ? 1 : 0
+  name                            = "stmigrate${local.suffix}"
+  resource_group_name             = local.rg
+  location                        = local.region
+  account_tier                    = "Standard"
+  account_replication_type        = "LRS"
+  shared_access_key_enabled       = false
+  allow_nested_items_to_be_public = false
+  min_tls_version                 = "TLS1_2"
+}
+resource "azurerm_service_plan" "api" {
+  count               = var.enable_app_service ? 1 : 0
+  name                = "asp-migration"
+  resource_group_name = local.rg
+  location            = local.region
+  os_type             = "Linux"
+  sku_name            = "B1"
+}
+resource "azurerm_linux_web_app" "api" {
+  count                                          = var.enable_app_service ? 1 : 0
+  name                                           = "api-migrate-${local.suffix}"
+  resource_group_name                            = local.rg
+  location                                       = local.region
+  service_plan_id                                = azurerm_service_plan.api[0].id
+  https_only                                     = true
+  ftp_publish_basic_authentication_enabled       = false
+  webdeploy_publish_basic_authentication_enabled = false
+  identity { type = "SystemAssigned" }
+  site_config {
+    always_on  = false
+    ftps_state = "Disabled"
+    application_stack { dotnet_version = "8.0" }
   }
+  app_settings = var.enable_database ? {
+    ConnectionStrings__DefaultConnection = "Server=tcp:${azurerm_mssql_server.lab[0].fully_qualified_domain_name},1433;Database=${azurerm_mssql_database.lab[0].name};Authentication=Active Directory Managed Identity;Encrypt=True;TrustServerCertificate=False;"
+  } : {}
 }
-
-module "storage_private_endpoint" {
-  source = "../../modules/network/private-endpoint"
-
-  name                = "storage"
-  location            = "Canada Central"
-  resource_group_name = "DevOps"
-
-  subnet_id = module.network.private_endpoint_subnet_id
-  vnet_id   = module.network.vnet_id
-  mgmt_vnet_id = module.network.mgmt_vnet_id
-  private_connection_resource_id = module.storage.storage_account_id
-
-  subresource_names = ["blob"]
-
-  private_dns_zone_name = "privatelink.blob.core.windows.net"
-
-  tags = {
-    environment = "dev"
-  }
+# Supply verified workload egress addresses after the first deployment.
+resource "azurerm_mssql_firewall_rule" "api" {
+  count            = var.enable_database ? length(var.sql_allowed_ips) : 0
+  name             = "api-${count.index}"
+  server_id        = azurerm_mssql_server.lab[0].id
+  start_ip_address = var.sql_allowed_ips[count.index]
+  end_ip_address   = var.sql_allowed_ips[count.index]
 }
-
-module "vm" {
-
-  source = "../../modules/vm"
-
-  vm_name = "mgmt-vm"
-
-  location            = var.location
-  resource_group_name = var.resource_group_name
-
-  subnet_id = module.network.vm_subnet_id
-
-  admin_username = "azureuser"
-
-  public_key = file(var.ssh_public_key_path)
-  #--later will add this ssh into seciriyt file in devops
-
-}
-
-# =========== simple boiler plate kind of setup to create rg and web app i azure app services"
-# module "resource_group" {
-#   source = "./modules/resource_group"
-
-#   name     = var.resource_group_name
-#   location = var.location
-
-#   tags = {
-#     environment = var.environment
-#     owner       = var.owner
-#   }
-# }
-# module "app_service" {
-#   source = "./modules/app_service"
-
-#   app_name            = var.app_name
-#   service_plan_name   = var.service_plan_name
-#   location            = var.location
-#   resource_group_name = module.resource_group.resource_group_name
-#   sku_name            = "B1"
-# }

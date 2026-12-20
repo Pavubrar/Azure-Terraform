@@ -1,0 +1,46 @@
+parameters:
+- name: action
+  type: string
+  values: [plan, apply]
+steps:
+- bash: |
+    set -euo pipefail
+    cd "$(Agent.TempDirectory)"
+    version="$(terraformVersion)"
+    zip="terraform_${version}_linux_amd64.zip"
+    base="https://releases.hashicorp.com/terraform/$version"
+    curl -fsSLO "$base/$zip"
+    curl -fsSL "$base/terraform_${version}_SHA256SUMS" | grep -F " $zip" | sha256sum -c -
+    unzip -oq "$zip" terraform
+    echo "##vso[task.prependpath]$(Agent.TempDirectory)"
+  displayName: Install checksum-verified Terraform
+- task: AzureCLI@2
+  displayName: Terraform ${{ parameters.action }} with workload identity
+  inputs:
+    azureSubscription: Book-App-Connection
+    addSpnToEnvironment: true
+    scriptType: bash
+    scriptLocation: inlineScript
+    workingDirectory: $(Build.SourcesDirectory)/environments/dev
+    inlineScript: |
+      set -euo pipefail
+      sub=$(az account show --query id -o tsv)
+      [[ "$sub" == f1c89731-86b0-4cd4-bd2d-f2347c1d62d2 ]]
+      export ARM_USE_OIDC=true ARM_USE_AZUREAD=true ARM_USE_CLI=false
+      export ARM_CLIENT_ID="$servicePrincipalId" ARM_TENANT_ID="$tenantId"
+      export ARM_OIDC_TOKEN="${idToken:?Federated service connection required}" ARM_SUBSCRIPTION_ID="$sub"
+      export TF_IN_AUTOMATION=true TF_INPUT=false
+      # Use the same agent and Entra principal as init. Never modify policy.
+      if ! az storage blob list --account-name sttfdevf1c8973186b0 --container-name tfstate \
+        --auth-mode login --num-results 1 --only-show-errors -o none; then
+        echo "Check blob RBAC, storage firewall, private DNS and agent connectivity. No access settings changed."
+        exit 1
+      fi
+      terraform fmt -check
+      terraform init -lockfile=readonly
+      terraform validate
+      if [[ '${{ parameters.action }}' == plan ]]; then
+        terraform plan -lock-timeout=2m -out="$(Agent.TempDirectory)/tfplan"
+      else
+        terraform apply -lock-timeout=2m "$(Pipeline.Workspace)/terraformPlan/tfplan"
+      fi

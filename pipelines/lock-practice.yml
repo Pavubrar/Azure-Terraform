@@ -1,0 +1,23 @@
+# Register as a separate manual pipeline and queue twice. No Azure connection required.
+trigger: none
+pr: none
+pool:
+  vmImage: ubuntu-latest
+stages:
+- stage: PracticeMigrationLock
+  lockBehavior: sequential
+  jobs:
+  - deployment: HoldLock
+    environment: terraform-dev-approval
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - checkout: none
+          - download: none
+          - bash: |
+              set -eu
+              echo "Run $(Build.BuildId) entered at $(date -u)"
+              sleep 60
+              echo "Run $(Build.BuildId) finished at $(date -u)"
+            displayName: Hold the practice lock for 60 seconds

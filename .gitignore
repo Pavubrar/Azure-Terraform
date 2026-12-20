@@ -13,3 +13,14 @@
 # IDE
 .vscode/
 .idea/
+*.tfvars
+!lab.auto.tfvars
+*.tfplan
+tfplan*
+*state*.json
+!environments/dev/.terraform.lock.hcl
+
+*.plan
+tfpaln
+*.tfvars.json
+*.tfvars.*.bak
