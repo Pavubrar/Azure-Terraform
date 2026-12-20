@@ -42,10 +42,6 @@ variable "vm_public_key" {
   default = ""
 }
 
-variable "job_image" {
-  type    = string
-  default = ""
-}
 
 variable "sql_allowed_ips" {
   type    = list(string)

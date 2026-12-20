@@ -2,53 +2,43 @@ variable "enable_container_api" {
   type    = bool
   default = false
 }
-variable "api_image" {
+variable "image_digest" {
   type    = string
   default = ""
-}
-# Optional pre-authorized pull identity for private ACR. SQL uses system identities.
-variable "acr_pull_identity_id" {
-  type    = string
-  default = ""
+  validation {
+    condition     = !(var.enable_container_api || var.enable_container_job) || can(regex("^sha256:[0-9a-f]{64}$", var.image_digest))
+    error_message = "Set image_digest from the published bookshelf-api manifest before enabling workloads."
+  }
 }
 locals {
-  use_aca = var.enable_container_api || var.enable_container_job
-  pull    = var.acr_pull_identity_id != "" ? [var.acr_pull_identity_id] : []
-  sql     = var.enable_database ? "Server=tcp:${azurerm_mssql_server.lab[0].fully_qualified_domain_name},1433;Database=${azurerm_mssql_database.lab[0].name};Authentication=Active Directory Managed Identity;Encrypt=True;TrustServerCertificate=False;" : ""
-}
-resource "azurerm_container_app_environment" "jobs" {
-  count               = local.use_aca ? 1 : 0
-  name                = "cae-migration"
-  location            = local.region
-  resource_group_name = local.rg
-  lifecycle {
-    precondition {
-      condition     = var.enable_database && !(var.enable_app_service && var.enable_container_api)
-      error_message = "Enable SQL and select a single API host."
-    }
-  }
+  image = "${azurerm_container_registry.lab.login_server}/bookshelf-api@${var.image_digest}"
 }
 resource "azurerm_container_app" "api" {
   count                        = var.enable_container_api ? 1 : 0
   name                         = "api-migration"
   resource_group_name          = local.rg
-  container_app_environment_id = azurerm_container_app_environment.jobs[0].id
+  container_app_environment_id = azurerm_container_app_environment.jobs.id
+  depends_on                   = [azurerm_role_assignment.pull, azurerm_mssql_virtual_network_rule.aca, azurerm_role_assignment.jwt, azurerm_role_assignment.uploads]
   identity {
-    type         = length(local.pull) == 0 ? "SystemAssigned" : "SystemAssigned, UserAssigned"
-    identity_ids = local.pull
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.runtime["api"].id]
   }
-  dynamic "registry" {
-    for_each = local.pull
-    content {
-      server   = split("/", var.api_image)[0]
-      identity = registry.value
-    }
+  registry {
+    server   = azurerm_container_registry.lab.login_server
+    identity = azurerm_user_assigned_identity.runtime["api"].id
   }
   lifecycle {
+    # Terraform sets the initial image. The locked release pipeline owns later API revisions.
+    ignore_changes = [template[0].container[0].image]
     precondition {
-      condition     = can(regex("^.+@sha256:[0-9a-f]{64}$", var.api_image))
-      error_message = "Set api_image to a verified image pinned by digest."
+      condition     = var.enable_database && !var.enable_app_service && var.enable_data_storage
+      error_message = "Enable SQL. The container API also needs storage and App Service disabled."
     }
+  }
+  secret {
+    name                = "jwt-key"
+    identity            = azurerm_user_assigned_identity.runtime["api"].id
+    key_vault_secret_id = "${azurerm_key_vault.api.vault_uri}secrets/jwt-key"
   }
   revision_mode = "Single"
   ingress {
@@ -64,7 +54,7 @@ resource "azurerm_container_app" "api" {
     max_replicas = 1
     container {
       name   = "api"
-      image  = var.api_image
+      image  = local.image
       cpu    = 0.25
       memory = "0.5Gi"
       env {
@@ -73,8 +63,33 @@ resource "azurerm_container_app" "api" {
       }
       env {
         name  = "ConnectionStrings__DefaultConnection"
-        value = local.sql
+        value = "${local.sql}User Id=${azurerm_user_assigned_identity.runtime["api"].client_id};"
       }
+      env {
+        name  = "AZURE_CLIENT_ID"
+        value = azurerm_user_assigned_identity.runtime["api"].client_id
+      }
+      env {
+        name        = "Jwt__Key"
+        secret_name = "jwt-key"
+      }
+      env {
+        name  = "Jwt__Issuer"
+        value = "bookshelf-api"
+      }
+      env {
+        name  = "Jwt__Audience"
+        value = "bookshelf-client"
+      }
+      env {
+        name  = "AzureStorage__AccountName"
+        value = azurerm_storage_account.data[0].name
+      }
+      env {
+        name  = "AzureStorage__ContainerName"
+        value = "uploads"
+      }
+
     }
   }
 }
@@ -82,22 +97,20 @@ resource "azurerm_container_app_job" "migration" {
   count                        = var.enable_container_job ? 1 : 0
   name                         = "job-migration"
   resource_group_name          = local.rg
-  container_app_environment_id = azurerm_container_app_environment.jobs[0].id
+  container_app_environment_id = azurerm_container_app_environment.jobs.id
+  depends_on                   = [azurerm_role_assignment.pull, azurerm_mssql_virtual_network_rule.aca]
   identity {
-    type         = length(local.pull) == 0 ? "SystemAssigned" : "SystemAssigned, UserAssigned"
-    identity_ids = local.pull
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.runtime["migration"].id]
   }
-  dynamic "registry" {
-    for_each = local.pull
-    content {
-      server   = split("/", var.job_image)[0]
-      identity = registry.value
-    }
+  registry {
+    server   = azurerm_container_registry.lab.login_server
+    identity = azurerm_user_assigned_identity.runtime["migration"].id
   }
   lifecycle {
     precondition {
-      condition     = can(regex("^.+@sha256:[0-9a-f]{64}$", var.job_image))
-      error_message = "Set job_image to a verified image pinned by digest."
+      condition     = var.enable_database
+      error_message = "Enable SQL. The container API also needs storage and App Service disabled."
     }
   }
   location                   = local.region
@@ -110,7 +123,7 @@ resource "azurerm_container_app_job" "migration" {
   template {
     container {
       name   = "job"
-      image  = var.job_image
+      image  = local.image
       cpu    = 0.25
       memory = "0.5Gi"
       env {
@@ -119,8 +132,13 @@ resource "azurerm_container_app_job" "migration" {
       }
       env {
         name  = "ConnectionStrings__DefaultConnection"
-        value = local.sql
+        value = "${local.sql}User Id=${azurerm_user_assigned_identity.runtime["migration"].client_id};"
       }
+      env {
+        name  = "AZURE_CLIENT_ID"
+        value = azurerm_user_assigned_identity.runtime["migration"].client_id
+      }
+
     }
   }
 }

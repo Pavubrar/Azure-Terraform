@@ -1,6 +1,6 @@
 # Public configuration only. Turning a flag off after deployment plans deletion.
 enable_database      = true
-enable_app_service   = true
+enable_app_service   = false
 enable_data_storage  = true
 enable_vm            = false
 enable_container_job = false

@@ -17,7 +17,7 @@ steps:
 - task: AzureCLI@2
   displayName: Terraform ${{ parameters.action }} with workload identity
   inputs:
-    azureSubscription: Book-App-Connection
+    azureSubscription: Books-Lab-Terraform
     addSpnToEnvironment: true
     scriptType: bash
     scriptLocation: inlineScript

@@ -3,6 +3,7 @@ data "azurerm_resource_group" "lab" {
   name = "rg-migration-dev"
 }
 locals {
+  sql    = var.enable_database ? "Server=tcp:${azurerm_mssql_server.lab[0].fully_qualified_domain_name},1433;Database=${azurerm_mssql_database.lab[0].name};Authentication=Active Directory Managed Identity;Encrypt=True;TrustServerCertificate=False;" : ""
   rg     = data.azurerm_resource_group.lab.name
   region = data.azurerm_resource_group.lab.location
   suffix = substr(md5(data.azurerm_resource_group.lab.id), 0, 10)
@@ -64,7 +65,7 @@ resource "azurerm_linux_web_app" "api" {
     application_stack { dotnet_version = "8.0" }
   }
   app_settings = var.enable_database ? {
-    ConnectionStrings__DefaultConnection = "Server=tcp:${azurerm_mssql_server.lab[0].fully_qualified_domain_name},1433;Database=${azurerm_mssql_database.lab[0].name};Authentication=Active Directory Managed Identity;Encrypt=True;TrustServerCertificate=False;"
+    ConnectionStrings__DefaultConnection = local.sql
   } : {}
 }
 # Supply verified workload egress addresses after the first deployment.
