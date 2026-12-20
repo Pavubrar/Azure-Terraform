@@ -13,7 +13,7 @@ resource "azurerm_mssql_server" "lab" {
   count               = var.enable_database ? 1 : 0
   name                = "sql-migrate-${local.suffix}"
   resource_group_name = local.rg
-  location            = local.region
+  location            = var.workload_region
   version             = "12.0"
   minimum_tls_version = "1.2"
   azuread_administrator {

@@ -47,3 +47,8 @@ variable "sql_allowed_ips" {
   type    = list(string)
   default = []
 }
+
+variable "workload_region" {
+  type        = string
+  description = "Shared region for SQL, its service endpoint, and the Container Apps environment."
+}

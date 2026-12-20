@@ -113,7 +113,7 @@ resource "azurerm_container_app_job" "migration" {
       error_message = "Enable SQL. The container API also needs storage and App Service disabled."
     }
   }
-  location                   = local.region
+  location                   = var.workload_region
   replica_timeout_in_seconds = 600
   replica_retry_limit        = 0
   manual_trigger_config {

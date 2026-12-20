@@ -43,7 +43,7 @@ resource "azurerm_role_assignment" "uploads" {
   role_definition_name             = "Storage Blob Data Contributor"
   skip_service_principal_aad_check = true
 }
-# Consumption-only environment with a dedicated subnet and SQL service endpoint.
+# Retain the original Canada Central network from the partial Apply. No workload uses it.
 resource "azurerm_virtual_network" "aca" {
   name                = "vnet-books"
   location            = local.region
@@ -57,18 +57,44 @@ resource "azurerm_subnet" "aca" {
   address_prefixes     = ["10.72.0.0/23"]
   service_endpoints    = ["Microsoft.Sql"]
 }
+# SQL service endpoints are regional. Keep the new compute and SQL in the same region.
+resource "azurerm_virtual_network" "workloads" {
+  name                = "vnet-books-east"
+  location            = var.workload_region
+  resource_group_name = local.rg
+  address_space       = ["10.73.0.0/16"]
+}
+resource "azurerm_subnet" "workloads" {
+  name                 = "snet-aca-east"
+  resource_group_name  = local.rg
+  virtual_network_name = azurerm_virtual_network.workloads.name
+  address_prefixes     = ["10.73.0.0/23"]
+  service_endpoints    = ["Microsoft.Sql"]
+
+  delegation {
+    name = "container-apps"
+    service_delegation {
+      name    = "Microsoft.App/environments"
+      actions = ["Microsoft.Network/virtualNetworks/subnets/join/action"]
+    }
+  }
+}
 resource "azurerm_mssql_virtual_network_rule" "aca" {
   count     = var.enable_database ? 1 : 0
   name      = "allow-aca-subnet"
   server_id = azurerm_mssql_server.lab[0].id
-  subnet_id = azurerm_subnet.aca.id
+  subnet_id = azurerm_subnet.workloads.id
 }
 resource "azurerm_container_app_environment" "jobs" {
   name                           = "cae-migration"
-  location                       = local.region
+  location                       = var.workload_region
   resource_group_name            = local.rg
-  infrastructure_subnet_id       = azurerm_subnet.aca.id
+  infrastructure_subnet_id       = azurerm_subnet.workloads.id
   internal_load_balancer_enabled = true
+  workload_profile {
+    name                  = "Consumption"
+    workload_profile_type = "Consumption"
+  }
 }
 
 # The bootstrap administrator created these principals before delegating RBAC.
