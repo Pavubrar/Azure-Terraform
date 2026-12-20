@@ -1,3 +1,11 @@
+variable "api_digest" {
+  type    = string
+  default = ""
+  validation {
+    condition     = !var.enable_container_api || can(regex("^sha256:[0-9a-f]{64}$", var.api_digest))
+    error_message = "Pin the published API digest first."
+  }
+}
 variable "enable_container_api" {
   type    = bool
   default = false
@@ -29,7 +37,8 @@ resource "azurerm_container_app" "api" {
   }
   lifecycle {
     # Terraform sets the initial image. The locked release pipeline owns later API revisions.
-    ignore_changes = [template[0].container[0].image]
+    # Release pipeline owns the stable/candidate split after initial provisioning.
+    ignore_changes = [template[0].container[0].image, ingress[0].traffic_weight, template[0].revision_suffix]
     precondition {
       condition     = var.enable_database && !var.enable_app_service && var.enable_data_storage
       error_message = "Enable SQL. The container API also needs storage and App Service disabled."
@@ -40,7 +49,7 @@ resource "azurerm_container_app" "api" {
     identity            = azurerm_user_assigned_identity.runtime["api"].id
     key_vault_secret_id = "${azurerm_key_vault.api.vault_uri}secrets/jwt-key"
   }
-  revision_mode = "Single"
+  revision_mode = "Multiple"
   ingress {
     external_enabled = false
     target_port      = 8080
@@ -50,11 +59,28 @@ resource "azurerm_container_app" "api" {
     }
   }
   template {
-    min_replicas = 0
-    max_replicas = 1
+    revision_suffix = "baseline"
+    min_replicas    = 0
+    max_replicas    = 1
     container {
+      liveness_probe {
+        transport               = "HTTP"
+        port                    = 8080
+        path                    = "/live"
+        interval_seconds        = 15
+        timeout                 = 4
+        failure_count_threshold = 4
+      }
+      readiness_probe {
+        transport               = "HTTP"
+        port                    = 8080
+        path                    = "/health/db"
+        interval_seconds        = 15
+        timeout                 = 8
+        failure_count_threshold = 4
+      }
       name   = "api"
-      image  = local.image
+      image  = "${azurerm_container_registry.lab.login_server}/bookshelf-api@${var.api_digest}"
       cpu    = 0.25
       memory = "0.5Gi"
       env {
